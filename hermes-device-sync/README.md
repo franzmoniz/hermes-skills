@@ -1,7 +1,7 @@
 # Hermes Device Sync - One Hermes on all your devices
 
 **Author:** Francisco Moniz ([@franzmoniz](https://github.com/franzmoniz))
-**License:** MIT  -  **Version:** 0.7.0
+**License:** MIT  -  **Version:** 0.7.1
 
 ## What it does
 
@@ -432,6 +432,11 @@ downloads several GB and is much weaker than cloud models, especially with tools
   (max 50 MB), sync, and on the other device `share.py get <name>`. If the file is on a device that
   is off or far away, leave it a request: `jobs.py add "<device>" "Share <path> with
   hermes-sync/scripts/share.py put"` - it uploads when that device is on. `share.py rm` when done.
+- Where each request came from: in a conversation copied from another device, every user message typed
+  there starts with `[from <device>]`; messages without that tag were typed on THIS device (its name is in
+  the sync's `device` setting / `common.device()`). Before acting, check which device a request came from:
+  "on this PC" means the device that sent it, so if it was another device, say so or leave a queued
+  request there instead of doing it here. Queued requests already say their origin ("Request left ... on device X").
 - What happened on other devices: read `activity.md` (one line per conversation, newest first).
 - Skills: skills the user creates on any device (`skill_manage`) reach all devices on the next sync.
   Bundled and hub-installed skills are not copied (each Hermes manages those); if a device lacks a hub

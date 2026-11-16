@@ -118,7 +118,16 @@ def export():
         f = os.path.join(tmp, "s.jsonl")
         r = subprocess.run([hermes_bin(), "sessions", "export", "--format", "trace", "--session-id", sid,
                             "--yes", f], capture_output=True, text=True, stdin=subprocess.DEVNULL)
-        if r.returncode or not os.path.exists(f):
+        if (r.returncode or not os.path.exists(f)) and "Redaction failed" in (r.stdout or "") + (r.stderr or ""):
+            # Hermes's redaction sometimes breaks the JSON of tool-call arguments and then refuses to
+            # export the whole conversation. The import drops tools anyway, so export only the
+            # user/assistant text (still redacted).
+            try:
+                text_only_trace(sid, f)
+            except Exception as e:
+                out("conversation export (text only) failed: " + repr(e)[-300:])
+                return
+        if not os.path.exists(f):
             out("conversation export failed: " + (r.stderr or r.stdout)[-300:])
             return
         meta = os.path.join(tmp, "m.json")
@@ -145,10 +154,47 @@ def export():
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
+def hermes_imports():
+    """Puts Hermes's own code and Python environment on sys.path (to reuse its trace builder)."""
+    import glob
+    agent_dir = str(HH / "hermes-agent")
+    if agent_dir not in sys.path:
+        sys.path.insert(0, agent_dir)
+    for fj in glob.glob(str(HH / "installs" / "*" / "facts.json")):
+        try:
+            env = json.load(open(fj, encoding="utf-8"))["packages"]["venv"]["environment"]
+        except Exception:
+            continue
+        for sp in (os.path.join(env, "Lib", "site-packages"),
+                   *glob.glob(os.path.join(env, "lib", "python3*", "site-packages"))):
+            if os.path.isdir(sp) and sp not in sys.path:
+                sys.path.insert(1, sp)
+    os.environ.setdefault("HERMES_HOME", str(HH))
+
+
+def text_only_trace(sid, f):
+    """Trace with only the user/assistant text messages (no tools), redacted by Hermes."""
+    hermes_imports()
+    from agent.trace_upload import build_trace_jsonl
+    c = db()
+    model = (c.execute("SELECT model FROM sessions WHERE id=?", (sid,)).fetchone() or [""])[0] or ""
+    msgs = [{"role": role, "content": content} for role, content in c.execute(
+        "SELECT role, content FROM messages WHERE session_id=? AND role IN ('user','assistant') "
+        "ORDER BY timestamp, id", (sid,)) if (content or "").strip()]
+    jsonl = build_trace_jsonl(msgs, session_id=sid, model=model, cwd="", redact=True)
+    if not jsonl.strip():
+        raise RuntimeError("no text to export")
+    open(f, "w", encoding="utf-8").write(jsonl)
+
 
 NOISE = re.compile(r"^\s*(\[ran tool: [^\]]*\]|\[Image attached at: .*\]|\[screenshot\])\s*$")
 SYSTEM_MSG = ("[IMPORTANT: Background process", "[INTERNAL NOTIFICATION")
 HEADERS = ("[Context from the interrupted assistant response]", "[This response was interrupted by a user correction.]")
+
+
+# Each user message carried over from another device starts with the device it was typed on, so the
+# Hermes on this device can tell where each request came from (untagged = typed on this device).
+DEVICE_TAG = re.compile(r"^\[(?:from|enviado no) [^\]]+\]")
 
 
 def clean(t):
@@ -159,7 +205,7 @@ def clean(t):
     return re.sub(r"\n{3,}", "\n\n", "\n".join(lines)).strip()
 
 
-def clean_trace(data):
+def clean_trace(data, src=None):
     """Keeps only the conversation text (drops tool calls/results and system notices) and merges
     consecutive messages from the same side so roles always alternate user/assistant."""
     res = []
@@ -172,6 +218,8 @@ def clean_trace(data):
                 else (c or "")).strip()
         if x.get("type") == "user":
             text = clean(text)
+            if text and src and not DEVICE_TAG.match(text):
+                text = "[from %s] " % src + text
         if not text:
             continue
         if res and res[-1].get("type") == x.get("type"):
@@ -212,7 +260,7 @@ def pick():
         f = os.path.join(tmp, "s.jsonl")
         data = subprocess.run(["git", "-C", str(git("rev-parse", "--show-toplevel")), "show",
                                "refs/remotes/origin/%s:%s.jsonl" % (BRANCH, best["device"])], capture_output=True).stdout
-        open(f, "wb").write(clean_trace(data))
+        open(f, "wb").write(clean_trace(data, best["device"]))
         r = subprocess.run([hermes_bin(), "sessions", "import", "--from", "claude", f],
                            capture_output=True, text=True, stdin=subprocess.DEVNULL)
         m = re.search(r"session as (\S+)", r.stdout or "")

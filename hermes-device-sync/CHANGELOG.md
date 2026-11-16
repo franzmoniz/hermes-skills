@@ -2,6 +2,14 @@
 
 Format: one section per version, newest first. Groups: Added, Changed, Fixed, Removed.
 
+## 0.7.1 - 2026-11-16
+### Added
+- Each user message in a conversation copied from another device now starts with `[from <device>]`,
+  so Hermes knows on which device each request was typed (untagged = this device).
+### Fixed
+- A conversation whose export failed with "Redaction failed" (Hermes's redaction breaking the JSON of a
+  tool call) never reached the other devices. It is now exported as text only (still redacted).
+
 ## 0.7.0 - 2026-11-11
 ### Changed
 - The sync is now only the sync. "`hermes` always continues the same conversation, with a recap" moved
