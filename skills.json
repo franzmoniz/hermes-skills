@@ -13,5 +13,8 @@
   },
   "hermes-terminal": {
     "version": "0.1.0"
+  },
+  "portais-ipc": {
+    "version": "1.0.0"
   }
 }
